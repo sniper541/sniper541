@@ -1,250 +1,63 @@
-// Инициализация карты
-const map = L.map('map', {
-    minZoom: 2,
-    maxBounds: [[-90, -180], [90, 180]],
-    maxBoundsViscosity: 1.0
-}).setView([20, 0], 2);
-
-console.log('Карта инициализирована');
-
-// Темы карты
-const baseLayers = {
-    'Стандартная': L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        maxZoom: 15
-    }),
-    'Тёмная': L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-        attribution: '© <a href="https://carto.com/attributions">CARTO</a>, © <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-        maxZoom: 15
-    }),
-    'Спутниковая': L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}', {
-        attribution: 'Tiles © Esri — Source: Esri, i-cubed, USDA, USGS, AEX, GeoEye, Getmapping, Aerogrid, IGN, IGP, UPR-EGP, and the GIS User Community',
-        maxZoom: 15
-    })
-};
-// Устанавливаем стандартную карту по умолчанию
-baseLayers['Стандартная'].addTo(map);
-L.control.layers(baseLayers).addTo(map);
-
-console.log('Слой карты добавлен (Стандартная по умолчанию)');
-
-// Хранилище данных о местах
-let visitedPlaces = [];
-let editPassword = null;
-
-// Загрузка данных с сервера
-async function loadCitiesFromDB() {
-    console.log('Отправка запроса на /map/get_places');
-    try {
-        const response = await fetch('/map/get_places');
-        console.log('Ответ от /map/get_places:', response.status, response.statusText);
-        if (response.ok) {
-            visitedPlaces = await response.json();
-            console.log('Загружено с сервера:', visitedPlaces);
-            visitedPlaces.forEach(place => {
-                if (place.latitude && place.longitude) {
-                    addMarker([place.latitude, place.longitude], place.name);
-                }
-            });
-        } else {
-            console.error('Ошибка загрузки с сервера:', response.status, response.statusText);
-            const errorText = await response.text();
-            console.error('Текст ошибки:', errorText);
-        }
-    } catch (error) {
-        console.error('Ошибка загрузки с сервера:', error);
-    }
+'use strict';
+const $ = id => document.getElementById(id);
+let places = [], revision = '', password = '', editing = false, busy = false, selected = null, draft = null, loaded = false;
+const status = (message, error = false) => { $('status').textContent = message; $('status').classList.toggle('error', error); };
+if (typeof ol === 'undefined') { status('Карта не загрузилась. Проверьте подключение и обновите страницу.', true); throw new Error('OpenLayers unavailable'); }
+const markers = new ol.source.Vector(), draftSource = new ol.source.Vector();
+const pinStyle = color => new ol.style.Style({image:new ol.style.Circle({radius:7,fill:new ol.style.Fill({color}),stroke:new ol.style.Stroke({color:'#36543b',width:3})})});
+const view = new ol.View({center:ol.proj.fromLonLat([55,40]),zoom:3,minZoom:2,maxZoom:19});
+const map = new ol.Map({target:'map',view,layers:[
+ translatedBasemap,
+ new ol.layer.Vector({source:markers,style:pinStyle('#c4e899')}),
+ new ol.layer.Vector({source:draftSource,style:pinStyle('#f3b573')})
+],controls:[new ol.control.Zoom({zoomInTipLabel:'Приблизить',zoomOutTipLabel:'Отдалить'}),new ol.control.Attribution({collapsible:false})]});
+const popupElement=document.createElement('div');popupElement.className='atlas-popup';
+const popupClose=document.createElement('button');popupClose.type='button';popupClose.textContent='×';popupClose.setAttribute('aria-label','Закрыть место');
+const popupBody=document.createElement('div');popupElement.append(popupClose,popupBody);
+const popupOverlay=new ol.Overlay({element:popupElement,positioning:'bottom-center',offset:[0,-16],autoPan:{animation:{duration:200}}});map.addOverlay(popupOverlay);
+popupClose.onclick=()=>popupOverlay.setPosition(undefined);
+function showPlace(p){popupBody.replaceChildren(popup(p));popupOverlay.setPosition(ol.proj.fromLonLat([p.longitude,p.latitude]));}
+function centerPlace(p,zoom){view.animate({center:ol.proj.fromLonLat([p.longitude,p.latitude]),zoom,duration:matchMedia('(prefers-reduced-motion: reduce)').matches?0:300});}
+new ResizeObserver(()=>map.updateSize()).observe($('map'));
+async function api(path, options = {}) {
+ const response = await fetch('/map/api/'+path, {...options, headers:{'Content-Type':'application/json','X-Edit-Password':password,...options.headers},cache:'no-store'});
+ let data; try { data = await response.json(); } catch { throw new Error('Сервис сохранения недоступен. Попробуйте позже.'); }
+ if (!response.ok) throw new Error(data.error || 'Не удалось выполнить запрос');
+ return data;
 }
-
-// Сохранение данных на сервер
-async function saveToDB() {
-    if (!editPassword) {
-        console.error('Пароль для редактирования не установлен');
-        return;
-    }
-
-    console.log('Отправка запроса на /map/save_places с данными:', visitedPlaces);
-    console.log('Пароль:', editPassword);
-    try {
-        const response = await fetch('/map/save_places', {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'X-Edit-Password': editPassword
-            },
-            body: JSON.stringify(visitedPlaces)
-        });
-        console.log('Ответ от /map/save_places:', response.status, response.statusText);
-        if (response.ok) {
-            const result = await response.json();
-            console.log('Данные успешно сохранены на сервере:', result);
-        } else {
-            console.error('Ошибка сохранения на сервера:', response.status, response.statusText);
-            const errorText = await response.text();
-            console.error('Текст ошибки:', errorText);
-        }
-    } catch (error) {
-        console.error('Ошибка сохранения на сервере:', error);
-    }
+function fit(){if(markers.getFeatures().length)view.fit(markers.getExtent(),{padding:[45,45,45,45],maxZoom:10});}
+function popup(place){const box=document.createElement('div'),title=document.createElement('strong');title.textContent=place.name;box.append(title);if(place.date){const p=document.createElement('p');p.textContent=place.date;box.append(p);}if(place.note){const p=document.createElement('p');p.textContent=place.note;box.append(p);}return box;}
+function render(){
+ markers.clear();popupOverlay.setPosition(undefined);
+ places.forEach(p=>{markers.addFeature(new ol.Feature({geometry:new ol.geom.Point(ol.proj.fromLonLat([p.longitude,p.latitude])),place:p}));});
+ $('count').textContent=places.length;renderList();
 }
-
-// Функция обратного геокодирования с Nominatim API (на русском)
-async function reverseGeocode(lat, lng) {
-    try {
-        const response = await fetch(
-            `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lng}&zoom=10&addressdetails=1&accept-language=ru`,
-            {
-                headers: {
-                    'User-Agent': 'TravelMapApp/1.0 (your-email@example.com)' // Замените на ваш email
-                }
-            }
-        );
-        const data = await response.json();
-        if (data && data.address) {
-            const city = data.address.city || data.address.town || data.address.village || data.address.hamlet || 'Неизвестное место';
-            return city;
-        }
-        return `Место (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
-    } catch (error) {
-        console.error('Ошибка геокодирования:', error);
-        return `Место (${lat.toFixed(2)}, ${lng.toFixed(2)})`;
-    }
+function renderList(){
+ const list=$('places');list.replaceChildren();const query=$('filter').value.toLocaleLowerCase();
+ places.forEach((p,i)=>{
+  if(!p.name.toLocaleLowerCase().includes(query))return;
+  const row=document.createElement('div');row.className='place-row';
+  const number=document.createElement('span');number.className='place-number';number.textContent=String(i+1).padStart(2,'0');
+  const open=document.createElement('button');open.className='place-open';const name=document.createElement('strong');name.textContent=p.name;const detail=document.createElement('small');detail.textContent=p.date||`${p.latitude.toFixed(2)}° · ${p.longitude.toFixed(2)}°`;open.append(name,detail);open.onclick=()=>{centerPlace(p,11);showPlace(p);if(innerWidth<801)$('map').scrollIntoView({behavior:'smooth'});};row.append(number,open);
+  if(editing){const controls=document.createElement('div');controls.className='place-tools';const edit=document.createElement('button');edit.textContent='✎';edit.setAttribute('aria-label','Изменить '+p.name);edit.disabled=busy;edit.onclick=()=>selectPlace(p,i);const remove=document.createElement('button');remove.textContent='×';remove.setAttribute('aria-label','Удалить '+p.name);remove.disabled=busy;remove.onclick=async()=>{if(busy||!confirm(`Удалить «${p.name}» с карты?`))return;const next=places.filter((_,index)=>index!==i);await save(next);};controls.append(edit,remove);row.append(controls);}list.append(row);
+ });
+ if(!list.children.length){const empty=document.createElement('p');empty.className='hint';empty.textContent=places.length?'Совпадений нет.':'Здесь появятся посещённые места. Добавьте первое в режиме редактирования.';list.append(empty);}
 }
-
-// Слой для маркеров
-let markersLayer = L.layerGroup().addTo(map);
-let editMode = false;
-
-// Кастомная иконка (иголка)
-const pinIcon = L.icon({
-    iconUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-icon.png',
-    shadowUrl: 'https://unpkg.com/leaflet@1.9.4/dist/images/marker-shadow.png',
-    iconSize: [25, 41],
-    iconAnchor: [12, 41],
-    shadowSize: [41, 41],
-    shadowAnchor: [12, 41],
-    popupAnchor: [1, -34]
+function cancel(){selected=null;$('place-form').hidden=true;draftSource.clear();draft=null;}
+function selectPlace(p,index=null){if(busy)return;selected={...p,index};$('place-form').hidden=false;$('place-name').value=p.name||'';$('place-date').value=p.date||'';$('place-note').value=p.note||'';$('coords').textContent=`${p.latitude.toFixed(5)}, ${p.longitude.toFixed(5)}`;$('form-title').textContent=index===null?'Новое место':'Редактирование места';$('save-place').textContent=index===null?'Добавить на карту':'Сохранить изменения';draftSource.clear();popupOverlay.setPosition(undefined);draft=new ol.Feature(new ol.geom.Point(ol.proj.fromLonLat([p.longitude,p.latitude])));draftSource.addFeature(draft);centerPlace(p,Math.max(view.getZoom(),8));$('place-name').focus();}
+function setBusy(value){busy=value;$('save-place').disabled=value;$('edit-toggle').disabled=value;$('cancel-place').disabled=value;renderList();}
+async function save(next){if(busy||!loaded)return false;setBusy(true);status('Сохраняю…');try{const result=await api('places',{method:'POST',body:JSON.stringify({places:next,revision})});places=next;revision=result.revision;cancel();render();status('Сохранено на сайте');return true;}catch(error){status(error.message+' Изменения не сохранены.',true);return false;}finally{setBusy(false);}}
+$('edit-toggle').onclick=()=>{if(editing){editing=false;password='';$('editor').hidden=true;$('edit-toggle').textContent='Редактировать';cancel();renderList();status('Режим просмотра');}else{$('login').hidden=!$('login').hidden;if(!$('login').hidden)$('password').focus();}};
+$('login').onsubmit=async e=>{e.preventDefault();password=$('password').value;try{await api('auth',{method:'POST'});editing=true;$('login').hidden=true;$('password').value='';$('editor').hidden=false;$('edit-toggle').textContent='Завершить';renderList();status('Режим редактирования включён');}catch(error){password='';status(error.message,true);}};
+$('search-form').onsubmit=async e=>{e.preventDefault();const query=$('search').value.trim();$('search-button').disabled=true;$('results').replaceChildren();status('Ищу место…');try{const results=await api('search?q='+encodeURIComponent(query));results.forEach(p=>{const b=document.createElement('button');b.type='button';b.className='result';b.textContent=p.name;b.onclick=()=>{selectPlace({...p,name:p.name.split(',')[0]});$('results').replaceChildren();};$('results').append(b);});status(results.length?'Выберите место из результатов':'Ничего не найдено. Уточните запрос или нажмите на карту.');}catch(error){status(error.message,true);}finally{$('search-button').disabled=false;}};
+$('place-form').onsubmit=async e=>{e.preventDefault();if(!selected||busy)return;const p={...selected,name:$('place-name').value.trim(),date:$('place-date').value,note:$('place-note').value.trim()};if(!p.name)return;const index=p.index;delete p.index;const next=places.map(p=>({...p}));if(index===null)next.push(p);else next[index]=p;await save(next);};
+map.on('singleclick',e=>{
+ const feature=map.forEachFeatureAtPixel(e.pixel,f=>f.get('place')?f:undefined,{hitTolerance:8});
+ if(feature&&feature.get('place')){showPlace(feature.get('place'));return;}
+ popupOverlay.setPosition(undefined);
+ if(editing&&!busy){const [lng,lat]=ol.proj.toLonLat(e.coordinate);selectPlace({name:'',latitude:lat,longitude:((lng+180)%360+360)%360-180});}
 });
-
-// Функция добавления маркера
-function addMarker(latlng, name) {
-    const marker = L.marker(latlng, {
-        draggable: editMode,
-        icon: pinIcon
-    }).addTo(markersLayer);
-
-    marker.bindPopup(name || `Место (${latlng.lat.toFixed(2)}, ${latlng.lng.toFixed(2)})`);
-
-    let clickCount = 0;
-    let clickTimer = null;
-
-    marker.on('click', function(e) {
-        if (!editMode) return;
-
-        clickCount++;
-        if (clickCount === 1) {
-            clickTimer = setTimeout(() => {
-                console.log(`Клик по месту: ${name || marker.getPopup().getContent()}`);
-                clickCount = 0;
-            }, 300);
-        }
-    });
-
-    marker.on('dblclick', function(e) {
-        if (!editMode) return;
-
-        clearTimeout(clickTimer);
-        clickCount = 0;
-
-        if (confirm(`Удалить метку "${name || marker.getPopup().getContent()}"?`)) {
-            const index = visitedPlaces.findIndex(p => p.name === (name || marker.getPopup().getContent()));
-            if (index !== -1) {
-                visitedPlaces.splice(index, 1);
-                markersLayer.removeLayer(marker);
-                saveToDB();
-                console.log(`Метка "${name || marker.getPopup().getContent()}" удалена`);
-            }
-        }
-    });
-
-    if (editMode) {
-        marker.on('dragend', function(e) {
-            const newLatLng = e.target.getLatLng();
-            const popupContent = marker.getPopup().getContent();
-            const place = visitedPlaces.find(p => p.name === popupContent);
-            if (place) {
-                place.latitude = newLatLng.lat;
-                place.longitude = newLatLng.lng;
-            }
-            markersLayer.removeLayer(marker);
-            addMarker(newLatLng, popupContent);
-            saveToDB();
-        });
-    }
-}
-
-// Переключатель режима редактирования
-document.addEventListener('DOMContentLoaded', function() {
-    const editToggle = document.getElementById('edit-mode-toggle');
-    const controls = document.getElementById('controls');
-    if (!editToggle || !controls) {
-        console.error('Элемент edit-mode-toggle или controls не найден');
-    } else {
-        console.log('Переключатель найден');
-        editToggle.addEventListener('change', function() {
-            if (this.checked) {
-                const password = prompt("Введите пароль для режима редактирования:");
-                if (password === "masters") {
-                    editMode = true;
-                    editPassword = password; // Сохраняем пароль для отправки на сервер
-                    controls.classList.add('edit-mode');
-                    alert("Режим редактирования включен! Щелкните правой кнопкой, чтобы добавить метку. Двойной клик для удаления.");
-                    markersLayer.eachLayer(layer => layer.dragging.enable());
-                } else {
-                    this.checked = false;
-                    alert("Неверный пароль!");
-                }
-            } else {
-                editMode = false;
-                editPassword = null;
-                controls.classList.remove('edit-mode');
-                alert("Режим редактирования выключен!");
-                markersLayer.eachLayer(layer => layer.dragging.disable());
-            }
-        });
-    }
-
-    // Загружаем данные при запуске
-    loadCitiesFromDB();
-});
-
-// Поиск местоположений (на русском)
-document.getElementById('search').addEventListener('input', async function() {
-    const query = this.value;
-    if (query.length < 3) return; // Минимальная длина запроса
-    try {
-        const response = await fetch(`https://nominatim.openstreetmap.org/search?format=json&q=${encodeURIComponent(query)}&accept-language=ru`, {
-            headers: { 'User-Agent': 'TravelMapApp/1.0 (your-email@example.com)' } // Замените на ваш email
-        });
-        const data = await response.json();
-        if (data[0]) {
-            map.setView([data[0].lat, data[0].lon], 10);
-        }
-    } catch (error) {
-        console.error('Ошибка поиска:', error);
-    }
-});
-
-// Добавление нового маркера по правому клику
-map.on('contextmenu', async function(e) {
-    if (editMode) {
-        const latlng = e.latlng;
-        const defaultCityName = await reverseGeocode(latlng.lat, latlng.lng);
-        const name = prompt('Введите название места:', defaultCityName);
-        if (name) {
-            addMarker(latlng, name);
-            visitedPlaces.push({ name, latitude: latlng.lat, longitude: latlng.lng });
-            saveToDB();
-        }
-    }
-});
+map.on('pointermove',e=>{if(!e.dragging)map.getTargetElement().style.cursor=map.forEachFeatureAtPixel(e.pixel,f=>f.get('place')?true:undefined)?'pointer':editing?'crosshair':'';});
+$('cancel-place').onclick=cancel;$('filter').oninput=renderList;$('fit').onclick=fit;
+window.addEventListener('beforeunload',e=>{if(selected||busy){e.preventDefault();e.returnValue='';}});
+(async()=>{try{const data=await api('places');places=data.places;revision=data.revision;loaded=true;render();fit();status('Все места загружены');}catch(error){status(error.message+' Обновите страницу, чтобы повторить.',true);$('edit-toggle').disabled=true;}})();

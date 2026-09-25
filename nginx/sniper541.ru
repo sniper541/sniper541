@@ -30,6 +30,16 @@ server {
         try_files $uri $uri/ /owner.html;
     }
 
+    location ^~ /map/api/ {
+        proxy_pass http://127.0.0.1:5000/api/;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        client_max_body_size 2m;
+    }
+
+    location = /sites/map/server.py { return 404; }
+    location = /map/server.py { return 404; }
+
     location /map/get_places {
         alias /opt/project/sniper541/site/sites/map/data.json;
         default_type application/json;
@@ -57,14 +67,18 @@ server {
         index index.html;
     }
 
-    location /resume {
-        alias /opt/project/sniper541/site/sites/resume;
-        index index.html;
+    location ^~ /resume {
+        return 302 https://resume.sniper541.com/;
+    }
+    location ^~ /sites/resume/ {
+        return 302 https://resume.sniper541.com/;
     }
 
-    location /projects {
-        alias /opt/project/sniper541/site/sites/projects;
-        index index.html;
+    location ^~ /projects {
+        return 302 https://resume.sniper541.com/projects/;
+    }
+    location ^~ /sites/projects/ {
+        return 302 https://resume.sniper541.com/projects/;
     }
 
     location /map {

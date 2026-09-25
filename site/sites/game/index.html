@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8"/>
     <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
-    <meta name="description" content="Список пройденных игр в современном стиле лофт"/>
+    <meta name="description" content="Список пройденных игр из личной коллекции"/>
     <meta name="keywords" content="игры, лофт, список игр, статистика"/>
     <meta name="author" content="Ваш сайт игр"/>
     <title>Игры</title>
@@ -12,8 +12,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@300;400;700&display=swap" rel="stylesheet"/>
     <!-- Подключение Font Awesome для иконки кнопки "Назад" -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css"/>
-</head>
-<body class="dark-theme">
+<link rel="stylesheet" href="/css/design.css?v=20260925-dark1"><link rel="stylesheet" href="/css/dark.css?v=20260925-dark1"></head>
+<body class="collection"><header class="site-header"><a class="wordmark" href="/">sniper541<span> /</span></a><nav aria-label="Главная навигация"><a href="/map/">Карта</a><a href="/book/">Книги</a><a href="/game/">Игры</a><a href="https://resume.sniper541.com/projects/">Проекты</a><a href="https://resume.sniper541.com/">Обо мне ↗</a></nav></header><section class="collection-heading"><span class="eyebrow">03 / Коллекция игр</span><h1>Другие миры.</h1><p>Коллекция пройденных игр и прожитых историй.</p></section>
     <!-- Блок с алфавитными ссылками -->
     <div id="alphabetLinks" class="loft-section">
         <!-- Ссылки генерируются динамически -->
@@ -40,7 +40,7 @@
     <!-- Счётчик общего количества игр -->
     <p class="loft-counter">Всего игр: <span id="totalGameCount">0</span></p>
 
-    <h1 class="loft-title">Список пройденных игр</h1>
+    <h2 class="loft-title">Список пройденных игр</h2>
 
     <!-- Контейнер для игр -->
     <div id="gameContainer" class="loft-grid"></div>
@@ -51,7 +51,7 @@
         async function loadGames() {
             try {
                 console.log("Загрузка данных из games.json...");
-                const response = await fetch('games.json');
+                const response = await fetch('/sites/game/games.json');
                 if (!response.ok) {
                     throw new Error(`Ошибка загрузки games.json: ${response.status}`);
                 }
@@ -155,7 +155,7 @@
 
         function filterGamesByLetter(letter) {
             console.log(`Фильтрация игр по букве: ${letter}`);
-            fetch('games.json')
+            fetch('/sites/game/games.json')
                 .then(response => response.json())
                 .then(data => {
                     const filteredGames = data.games.filter(game =>
